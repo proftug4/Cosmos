@@ -431,7 +431,7 @@ function solar() {
     rad = [0, 0.18, 0.29, 0.41, 0.535, 0.73, 0.96, 1.17, 1.36, 1.57],
     focus = real ? loc[idx] : loc[0];
   let proj = (v, i) => {
-    let k = real ? 1 / 32 : rad[i] / a[i];
+    let k = real || i === 0 ? 1 / 32 : rad[i] / a[i];
     return project(
       (v.x - focus.x) * k,
       (v.y - focus.y) * k,
@@ -446,20 +446,18 @@ function solar() {
   }
   for (let j = 0; j < 2400; j++) {
     let b = j % 2,
-      k =
-        (real ? (b ? 40 : 2.7) / 32 : b ? 1.53 : 0.62) *
-        (1 + 0.065 * sin(j * 327));
-    dot(
-      ...project(k * cos(j * 4), k * sin(j * 4), 0.015 * sin(j)),
-      0.7,
-      "#d7caba66",
-    );
+      k = (real ? (b ? 40 : 2.7) : b ? 1.53 : 0.62) *
+        (1 + 0.065 * sin(j * 327)),
+      x = k * cos(j * 4),
+      y = k * sin(j * 4);
+    // Belts are illustrative heliocentric particles, not ephemerides.
+    // In real scale retain their original thickness (0.015 scene units).
+    let point = real
+      ? proj({ x, y, z: 0.48 * sin(j) }, 0)
+      : project(x, y, 0.015 * sin(j));
+    dot(...point, 0.7, "#d7caba66");
   }
-  let pts = loc
-    .slice(0, 10)
-    .map((v, i) =>
-      i ? proj(v, i) : project(-focus.x / 32, -focus.y / 32, -focus.z / 32),
-    );
+  let pts = loc.slice(0, 10).map((v, i) => proj(v, i));
   for (let i = 10; i < 15; i++) {
     let p = i === 10 ? 3 : 5,
       m = loc[i],
@@ -509,8 +507,8 @@ function solar() {
           "Enlarged bodies, compressed distances.",
         )) +
     L(
-      " Órbitas osculadoras aproximadas. Texturas e cinturas ilustrativas.",
-      " Approximate osculating orbits. Illustrative textures and belts.",
+      " Órbitas osculadoras aproximadas. Texturas e cinturas ilustrativas (incluindo a espessura).",
+      " Approximate osculating orbits. Illustrative textures and belts (including thickness).",
     ) +
     "</p>"
   );
