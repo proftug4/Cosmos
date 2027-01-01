@@ -1,3 +1,72 @@
+// The Hipparcos identifier belongs to the catalogue row, not necessarily to an
+// individual component of a multiple star. Names never serve as selection IDs.
+const starsByHIP = new Map(stars.map(s => [s[4], s]));
+const starEsc = s => String(s).replace(/[&<>"']/g, c => ({
+  "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+})[c]);
+const starHIP = s => "HIP " + s[4];
+const starTitle = s => s[6].length ? s[3] + " · " + starHIP(s) : starHIP(s);
+function starKey(s) {
+  const greek = {α:"alpha",β:"beta",γ:"gamma",δ:"delta",ε:"epsilon",ζ:"zeta",η:"eta",θ:"theta",ι:"iota",κ:"kappa",λ:"lambda",μ:"mu",ν:"nu",ξ:"xi",ο:"omicron",π:"pi",ρ:"rho",σ:"sigma",τ:"tau",υ:"upsilon",φ:"phi",χ:"chi",ψ:"psi",ω:"omega"};
+  return String(s).normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[α-ω]/g, x => greek[x] || x).replace(/\s+/g, "");
+}
+const starSearchIndex = stars.map(s => ({
+  s, keys: [starHIP(s), String(s[4]), s[3], ...s[5], ...s[6].flat()].map(starKey),
+  former: s[7] ? starKey(s[7]) : ""
+}));
+function findStars(query) {
+  const q = starKey(query);
+  if (!q) return [];
+  return starSearchIndex
+    .map(({s,keys,former}) => ({s, rank: keys.includes(q) ? 0 : keys.some(k => k.startsWith(q)) ? 1 : keys.some(k => k.includes(q)) ? 2 : former && former.includes(q) ? 3 : 4}))
+    .filter(r => r.rank < 4).sort((a,b) => a.rank-b.rank || a.s[4]-b.s[4]).map(r => r.s);
+}
+let starQuery = "";
+function skyBodyControls(names) {
+  const idx = sky > 3 ? sky - 1 : sky;
+  return '<select aria-label="' + L("Corpo do Sistema Solar", "Solar system body") +
+    '" onchange="if(value.length){picked=String();starQuery=String();sky=+value>=3?+value+1:+value;ui()}">' +
+    (picked ? '<option value="" selected>' + L("Seleccionar corpo do Sistema Solar", "Select solar system body") + '</option>' : '') +
+    names.map((name,i) => '<option value="' + i + '"' + (!picked && i===idx ? ' selected' : '') + '>' + starEsc(name) + '</option>').join("") + '</select>';
+}
+function skySelectionControls() {
+  return '<label>' + L("Pesquisar estrela (nome, HIP ou designação)", "Find star (name, HIP or designation)") +
+    '<input id="sky-star-query" type="search" value="' + starEsc(starQuery) +
+    '" oninput="starQuery=value;refreshStarResults()" autocomplete="off"></label>' +
+    '<select id="sky-star-results" aria-label="' + L("Resultados de estrelas", "Star results") +
+    '" onchange="if(value){selectSkyStar(+value)}">' + starResultOptions() + '</select>';
+}
+function starResultOptions() {
+  let matches = findStars(starQuery), selected = picked && picked.kind === "star" ? starsByHIP.get(picked.hip) : null;
+  if (selected && !starQuery) matches = [selected];
+  return '<option value="">' + (starQuery && !matches.length ? L("Sem resultados", "No matches") : L("Seleccionar estrela", "Select star")) + '</option>' +
+    matches.map(s => '<option value="' + s[4] + '"' + (selected === s ? ' selected' : '') + '>' +
+      starEsc(starTitle(s) + (s[5][0] ? ' · ' + s[5][0] : '') +
+        (s[7] && starQuery && starKey(s[7]).includes(starKey(starQuery)) ?
+          ' · ' + L("rótulo D3 não validado: ", "unverified D3 label: ") + s[7] : '')) + '</option>').join("");
+}
+function refreshStarResults() {
+  $("#sky-star-results").innerHTML = starResultOptions();
+}
+function selectSkyStar(hip) {
+  if (!starsByHIP.has(hip)) return;
+  picked = {kind:"star", hip};
+  ui();
+}
+function skyStarData(s, horizon) {
+  const named = s[6].map(([name,detail,designation]) => starEsc([name,detail,designation].filter(Boolean).join(" · "))).join("<br>");
+  return "<p><b>" + starEsc(starTitle(s)) + "</b></p>" + rows([
+    ["RA J2000", ((s[0]%360+360)%360).toFixed(4) + "°"],
+    ["Dec J2000", s[1].toFixed(4) + "°"],
+    ["V", s[2]],
+    ["Alt", horizon.lat.toFixed(2) + "°"],
+    ["Az", horizon.lon.toFixed(2) + "°"]
+  ]) + "<p><b>" + L("Designações da fonte D3 e grafias WGSN", "D3 source designations and WGSN spellings") + "</b><br>" +
+    starEsc(s[5].join(" · ") || "—") + "</p><p><b>" +
+    L("Nome(s) IAU e componente", "IAU name(s) and component") + "</b><br>" + (named || "—") + "</p>" +
+    (s[7] ? "<p>" + L("Rótulo anterior D3 (não validado como nome desta entrada): ", "Former D3 label (not validated as a name of this entry): ") + starEsc(s[7]) + "</p>" : "") + (horizon.lat < 0 ? "<p>" + L("Abaixo do horizonte neste instante.", "Below the horizon at this instant.") + "</p>" : "") +
+    "<p>" + L("Posição e magnitude do registo HIP; componentes múltiplas podem não estar separadas no catálogo. Os nomes e as designações deste registo podem referir componentes diferentes do sistema e não são necessariamente sinónimos. Coordenadas sem movimento próprio.", "Position and magnitude of the HIP record; multiple components may not be resolved in the catalogue. Names and designations in this record can refer to different system components and are not necessarily synonyms. Coordinates without proper motion.") + "</p>";
+}
 function skyMap() {
   let o = obs(),
     r = Math.min(W * 0.43, H * 0.35),
@@ -6,12 +75,15 @@ function skyMap() {
     let k = r * (1 - alt / 90);
     return [X - k * sin(az * D), Y - k * cos(az * D)];
   }
-  function point(a, b) {
+  function horizon(a, b) {
     let v = A.RotateVector(
         rot,
         A.VectorFromSphere(new A.Spherical(b, a, 1), t),
-      ),
-      s = A.HorizonFromVector(v, "normal");
+      );
+    return A.HorizonFromVector(v, "normal");
+  }
+  function point(a, b) {
+    let s = horizon(a, b);
     return pt(s.lon, s.lat);
   }
   dot(X, Y, r, night ? "#091428" : "#296695");
@@ -40,15 +112,23 @@ function skyMap() {
       let p = all[Math.floor(all.length / 2)];
       label(key, ...p, "#8aa6cf");
       if (Math.hypot(p[0] - X, p[1] - Y) < r)
-        hits.push([...p, 12, iau[key] || key]);
+        hits.push([...p, 12, {kind:"constellation", name:iau[key] || key}]);
     }
   }
-  for (let [a, b, m, s] of stars) {
-    let [x, y] = point(a, b);
+  for (let s of stars) {
+    let [a, b, m, name, hip] = s, [x, y] = point(a, b);
     if (Math.hypot(x - X, y - Y) > r) continue;
     dot(x, y, Math.max(0.55, 2.35 - m * 0.38), "white");
-    if (m < 1) label(s, x, y - 7);
-    hits.push([x, y, 6, s + " · V " + m]);
+    if (m < 1) label(name, x, y - 7);
+    hits.push([x, y, 6, {kind:"star", hip}]);
+  }
+  if (picked && picked.kind === "star") {
+    const s = starsByHIP.get(picked.hip);
+    const [x,y] = point(s[0],s[1]);
+    if (Math.hypot(x-X,y-Y) <= r) {
+      g.beginPath(); g.arc(x,y,8,0,2*Math.PI); g.strokeStyle="#82efde"; g.stroke();
+      label(starTitle(s),x,y-12,"#82efde");
+    }
   }
   for (let i = 0; i < 11; i++)
     if (i !== 3) {
@@ -62,6 +142,12 @@ function skyMap() {
   ["N", "E", "S", en ? "W" : "O"].forEach((s, i) =>
     label(s, ...pt(i * 90, -7), "#82efde"),
   );
+  if (picked && picked.kind === "star") {
+    const s = starsByHIP.get(picked.hip);
+    return skyStarData(s, horizon(s[0],s[1]));
+  }
+  if (picked && picked.kind === "constellation") return "<p><b>" +
+    starEsc(picked.name) + "</b></p><p>" + L("Constelação", "Constellation") + "</p>";
   let q = horizontal(sky, t, o),
     event = (d) => {
       let a = A.SearchRiseSet(bodies[sky][0], o, d, t, 2);
@@ -69,7 +155,7 @@ function skyMap() {
     };
   return (
     "<p>" +
-    picked +
+    n(sky) +
     "</p>" +
     rows([
       ["Alt", q.altitude.toFixed(2) + "°"],
@@ -475,15 +561,20 @@ cv.onpointerup = (e) => {
   let tap = Math.hypot(e.clientX - drag[0], e.clientY - drag[1]) < 7;
   drag = null;
   if (!tap) return;
-  let h = hits
-    .reverse()
-    .find(([x, y, r]) => Math.hypot(e.offsetX - x, e.offsetY - y) <= r);
+  const distance = ([x,y]) => Math.hypot(e.offsetX-x,e.offsetY-y);
+  let h = mode === 1
+    ? hits.filter(p => distance(p) <= p[2]).sort((a,b) => distance(a)-distance(b) ||
+      (typeof a[3] === "number" ? 0 : a[3].kind === "star" ? 1 : 2) -
+      (typeof b[3] === "number" ? 0 : b[3].kind === "star" ? 1 : 2) ||
+      (a[3].hip || 0)-(b[3].hip || 0))[0]
+    : hits.slice().reverse().find(p => distance(p) <= p[2]);
   if (!h) return;
   let i = h[3];
   if (mode === 0) idx = i;
   if (mode === 1) {
-    picked = typeof i === "string" ? i : "";
+    picked = typeof i === "object" ? i : "";
     if (!picked) sky = i;
+    starQuery = picked && picked.kind === "star" ? "HIP " + picked.hip : "";
   }
   if (mode === 3) star = i;
   if (mode === 4) tourIndex = i;
@@ -514,7 +605,7 @@ $("#info").onclick = () => {
       "1900–2100 · intervalo pedagógico. Efemérides calculadas localmente. Céu com refracção padrão, sem relevo ou movimento próprio. As temperaturas são indicativas (fotosfera, superfície ou atmosfera).",
       "1900–2100 · educational range. Local ephemerides. Standard refraction without terrain or proper motion. Indicative temperatures (photosphere, surface or atmosphere).",
     ) +
-    "<p>Astronomy Engine 2.1.19 · MIT · VSOP87 / NOVAS<br>D3-Celestial · Hipparcos J2000 · BSD-3<br>NASA GSFC · Espenak 2027 · Δt &lt; 30 s (" +
+    "<p>Astronomy Engine 2.1.19 · MIT · VSOP87 / NOVAS<br>D3-Celestial · Hipparcos J2000 · BSD-3<br>IAU WGSN · CSN 2026-12 / 2022-04<br>NASA GSFC · Espenak 2027 · Δt &lt; 30 s (" +
     L("máximo global", "global peak") +
     ')<br>NASA NSSDCA · JPL · SIMBAD · NASA Exoplanet Archive</p>τ = t √(1 − v²/c²) · c = 299792.458 km/s<p><a href="LICENSE-stars.txt">BSD</a> · <a href="astro.js">MIT</a> · <a href="README.md">Cosmos</a></p>';
   m.showModal();

@@ -1,4 +1,4 @@
-const key = "cosmos-2";
+const key = "cosmos-3";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
@@ -15,7 +15,7 @@ self.oninstall = (e) =>
           "views.js",
           "LICENSE-stars.txt",
           "README.md",
-        ]),
+        ].map((url) => new Request(url, { cache: "reload" }))),
       ),
   );
 self.onfetch = (e) =>
