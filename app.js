@@ -144,11 +144,8 @@ function ui() {
   if (mode === 1) {
     a =
       locationUI() +
-      select(
-        names.slice(0, 11).filter((_, i) => i !== 3),
-        sky > 3 ? sky - 1 : sky,
-        "picked=String();sky=+value>=3?+value+1:+value",
-      );
+      skyBodyControls(names.slice(0, 11).filter((_, i) => i !== 3)) +
+      skySelectionControls();
     tools = btn(
       night ? L("Noite", "Night") : L("Dia", "Day"),
       "night=!night;ui()",
